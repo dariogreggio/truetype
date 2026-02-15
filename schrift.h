@@ -70,14 +70,14 @@ typedef int32_t INT_FIXED;
 
 #define SFT_DOWNWARD_Y 0x01
 
-typedef struct _SFT						SFT;
-typedef struct _SFT_Font			SFT_Font;
-typedef uint_least32_t				SFT_UChar; /* Guaranteed to be compatible with char32_t. */
-typedef uint_fast32_t					SFT_Glyph;
+typedef struct _SFT				SFT;
+typedef struct _SFT_Font		SFT_Font;
+typedef uint_least32_t			SFT_UChar; /* Guaranteed to be compatible with char32_t. */
+typedef uint_fast32_t			SFT_Glyph;
 typedef struct _SFT_LMetrics	SFT_LMetrics;
 typedef struct _SFT_GMetrics	SFT_GMetrics;
 typedef struct _SFT_Kerning		SFT_Kerning;
-typedef struct _SFT_Image			SFT_Image;
+typedef struct _SFT_Image		SFT_Image;
 
 struct __attribute__((__packed__)) _SFT {
 	SFT_Font *font;
@@ -136,6 +136,10 @@ int sft_kerning (const SFT *sft, SFT_Glyph leftGlyph, SFT_Glyph rightGlyph,
                  SFT_Kerning *kerning);
 int sft_render (HDC hDC, const SFT *sft, SFT_Glyph glyph, SFT_Image image, 
     uint16_t x, uint16_t y, GFX_COLOR f, GFX_COLOR b);
+
+
+extern unsigned char TT1238M_TTF[0x350c],FEDST_TTF[0x4a30],ARCHITRN_TTF[0x7ffc],BORDU_TTF[0x8088],
+        STAGECOA_TTF[0x8ccc] /*,TT1238M_OTF[0x7f88]*/;
 
 
 #endif

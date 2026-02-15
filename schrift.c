@@ -22,8 +22,9 @@
 
 #define SCHRIFT_VERSION "0.10.6"
 
-#define FILE_MAGIC_ONE             0x00010000
-#define FILE_MAGIC_TWO             0x74727565
+#define FILE_MAGIC_ONE             0x00010000		// truetype, secondo wiki c'è uno 0 in più... https://en.wikipedia.org/wiki/List_of_file_signatures
+#define FILE_MAGIC_TWO             0x4F54544F		// opentype
+#define FILE_MAGIC_THREE           0x74727565		// cos'è??
 
 #define HORIZONTAL_KERNING         0x01
 #define MINIMUM_KERNING            0x02
@@ -106,9 +107,9 @@ static void *reallocarray(void *optr, size_t nmemb, size_t size);
 static inline int32_t fast_floor(FixedPoint x);
 static inline int32_t fast_ceil (FixedPoint x);
 /* file loading */
-static int  map_file  (SFT_Font *font, const char *filename);
-static int  map_fileROM(SFT_Font *font, const unsigned char fontimage[],uint32_t size);
-static int  init_font (SFT_Font *font);
+static int8_t map_file  (SFT_Font *font, const char *filename);
+static int8_t map_fileROM(SFT_Font *font, const unsigned char fontimage[],uint32_t size);
+static int8_t init_font (SFT_Font *font);
 /* simple mathematical operations */
 static Point midpoint(Point a, Point b);
 static void transform_points(uint16_t numPts, Point *points, FixedPoint trf[6]);
@@ -142,14 +143,14 @@ static int  glyph_bbox(const SFT *sft, uint_fast32_t outline, int16_t box[4]);
 static int  outline_offset(SFT_Font *font, uint_fast32_t glyph, uint_fast32_t *offset);
 static int  simple_flags(SFT_Font *font, uint_fast32_t *offset, uint_fast16_t numPts, uint8_t *flags);
 static int  simple_points(SFT_Font *font, uint_fast32_t offset, uint_fast16_t numPts, uint8_t *flags, Point *points);
-static int  decode_contour(uint8_t *flags, uint_fast16_t basePoint, uint_fast16_t count, Outline *outl);
-static int  simple_outline(SFT_Font *font, uint_fast32_t offset, uint16_t numContours, Outline *outl);
-static int  compound_outline(SFT_Font *font, uint_fast32_t offset, int recDepth, Outline *outl);
-static int  decode_outline(SFT_Font *font, uint_fast32_t offset, int recDepth, Outline *outl);
+static int8_t decode_contour(uint8_t *flags, uint_fast16_t basePoint, uint_fast16_t count, Outline *outl);
+static int8_t simple_outline(SFT_Font *font, uint_fast32_t offset, uint16_t numContours, Outline *outl);
+static int8_t compound_outline(SFT_Font *font, uint_fast32_t offset, int recDepth, Outline *outl);
+static int8_t decode_outline(SFT_Font *font, uint_fast32_t offset, int recDepth, Outline *outl);
 /* tesselation */
-static int  is_flat(Outline *outl, Curve curve);
-static int  tesselate_curve(Curve curve, Outline *outl);
-static int  tesselate_curves(Outline *outl);
+static bool is_flat(Outline *outl, Curve curve);
+static int8_t tesselate_curve(Curve curve, Outline *outl);
+static int8_t tesselate_curves(Outline *outl);
 /* silhouette rasterization */
 static void draw_line(Raster buf, Point origin, Point goal);
 static void draw_lines(Outline *outl, Raster buf);
@@ -414,25 +415,21 @@ static inline int32_t fast_ceil(FixedPoint x) {
 	return i + (MAKE_INT_FIXED(i) < x.n);
 	}
 
-static int map_file(SFT_Font *font, const char *filename) {
-	SUPERFILE file;
+static int8_t map_file(SFT_Font *font, const char *filename) {
 	uint32_t low;
 
 	font->memory  = NULL;
 
-  if(SuperFileOpen(&file,filename,OPEN_READ,TYPE_TEXT | SHARE_READ)) {
-    low=SuperFileSize(&file,filename);
+  if(SuperFileOpen(&font->file,filename,OPEN_READ,TYPE_TEXT | SHARE_READ)) {
+    low=SuperFileSize(&font->file,filename);
   	font->size = (size_t)low;
-
-//  	font->memory = MapViewOfFile(font->mapping, FILE_MAP_READ, 0, 0, 0);
-    // FINIRE!
   	return 0;
     }
   
   return -1;
 	}
 
-static int map_fileROM(SFT_Font *font, const unsigned char fileimg[],uint32_t size) {
+static int8_t map_fileROM(SFT_Font *font, const unsigned char fileimg[],uint32_t size) {
 	uint32_t low;
 
 	font->memory  = NULL;
@@ -447,14 +444,14 @@ static int map_fileROM(SFT_Font *font, const unsigned char fileimg[],uint32_t si
 
 
 
-static int init_font(SFT_Font *font) {
+static int8_t init_font(SFT_Font *font) {
 	uint_fast32_t scalerType, head, hhea;
 
 	if(!is_safe_offset(font, 0, 12))
 		return -1;
 	/* Check for a compatible scalerType (magic number). */
 	scalerType = getu32(font, 0);
-	if(scalerType != FILE_MAGIC_ONE && scalerType != FILE_MAGIC_TWO)
+	if(scalerType != FILE_MAGIC_ONE && scalerType != FILE_MAGIC_TWO && scalerType != FILE_MAGIC_THREE)
 		return -1;
 
 	if(gettable(font, HEAD_TAG, &head) < 0)
@@ -651,7 +648,15 @@ static int cmpu32(const void *a, const void *b) {
 static inline uint_least8_t getu8(SFT_Font *font, uint_fast32_t offset) {
 
 	assert(offset + 1 <= font->size);
-	return *(font->memory + offset);
+  
+  if(font->source==SrcMapping) {
+    uint8_t bbase;
+    SuperFileRead(&font->file,&bbase,1);
+  	return bbase;
+    }
+  else {
+    return *(font->memory + offset);
+    }
 	}
 
 static inline int_least8_t geti8(SFT_Font *font, uint_fast32_t offset) {
@@ -660,10 +665,18 @@ static inline int_least8_t geti8(SFT_Font *font, uint_fast32_t offset) {
 	}
 
 static inline uint_least16_t getu16(SFT_Font *font, uint_fast32_t offset) {
-	const uint8_t *bbase = font->memory + offset;
-
+  
 	assert(offset + 2 <= font->size);
-	return MAKEWORD(bbase[1],bbase[0]);
+  
+  if(font->source==SrcMapping) {
+    uint16_t bbase;
+    SuperFileRead(&font->file,&bbase,2);
+  	return MAKEWORD(HIBYTE(bbase),LOBYTE(bbase));
+    }
+  else {
+    const uint8_t *bbase = font->memory + offset;
+  	return MAKEWORD(bbase[1],bbase[0]);
+    }
 	}
 
 static inline int16_t geti16(SFT_Font *font, uint_fast32_t offset) {
@@ -671,11 +684,19 @@ static inline int16_t geti16(SFT_Font *font, uint_fast32_t offset) {
 	}
 
 static inline uint32_t getu32(SFT_Font *font, uint_fast32_t offset) {
-	const uint8_t *bbase = font->memory + offset;
-
-	assert(offset + 4 <= font->size);
-	return MAKELONG(MAKEWORD(bbase[3],bbase[2]),MAKEWORD(bbase[1],bbase[0]));
-	}
+  assert(offset + 4 <= font->size);
+  
+  if(font->source==SrcMapping) {
+    uint32_t bbase;
+    SuperFileRead(&font->file,&bbase,4);
+    return MAKELONG(MAKEWORD(HIBYTE(HIWORD(bbase)),LOBYTE(HIWORD(bbase))),
+        MAKEWORD(HIBYTE(LOWORD(bbase)),LOBYTE(LOWORD(bbase))));
+    }
+  else {
+    const uint8_t *bbase = font->memory + offset;
+    return MAKELONG(MAKEWORD(bbase[3],bbase[2]),MAKEWORD(bbase[1],bbase[0]));
+    }
+  }
 
 static int gettable(SFT_Font *font, uint32_t tag, uint_fast32_t *offset) {
 	void *match;
@@ -938,7 +959,7 @@ static int outline_offset(SFT_Font *font, SFT_Glyph glyph, uint_fast32_t *offset
 	uint_fast32_t loca, glyf;
 	uint_fast32_t bbase, this, next;
 
-	if(gettable(font, LOCA_TAG, &loca) < 0)
+	if(gettable(font, LOCA_TAG, &loca) < 0)		// non va se opentype... vedere...
 		return -1;
 	if(gettable(font, GLYF_TAG, &glyf) < 0)
 		return -1;
@@ -1037,11 +1058,11 @@ static int simple_points(SFT_Font *font, uint_fast32_t offset, uint_fast16_t num
 	return 0;
 	}
 
-static int decode_contour(uint8_t *flags, uint_fast16_t basePoint, uint_fast16_t count, 
+static int8_t decode_contour(uint8_t *flags, uint_fast16_t basePoint, uint_fast16_t count, 
   Outline *outl) {
 	uint_fast16_t i;
 	uint_least16_t looseEnd, beg, ctrl, center, cur;
-	uint8_t gotCtrl;
+	bool gotCtrl;
 
 	/* Skip contours with less than two points, since the following algorithm can't handle them and
 	 * they should appear invisible either way (because they don't have any area). */
@@ -1068,7 +1089,7 @@ static int decode_contour(uint8_t *flags, uint_fast16_t basePoint, uint_fast16_t
 		}
 
 	beg = looseEnd;
-	gotCtrl = 0;
+	gotCtrl = FALSE;
 	for(i=0; i < count; i++) {
 		/* cur can't overflow because we ensure that basePoint + count < 0xFFFF before calling decode_contour(). */
 		cur = (uint_least16_t)(basePoint + i);
@@ -1093,7 +1114,7 @@ static int decode_contour(uint8_t *flags, uint_fast16_t basePoint, uint_fast16_t
 				outl->lines[outl->numLines++].end=cur;
 				}
 			beg = cur;
-			gotCtrl = 0;
+			gotCtrl = FALSE;
 			} 
 		else {
 			if(gotCtrl) {
@@ -1113,7 +1134,7 @@ static int decode_contour(uint8_t *flags, uint_fast16_t basePoint, uint_fast16_t
 				beg = center;
 				}
 			ctrl = cur;
-			gotCtrl = 1;
+			gotCtrl = TRUE;
 			}
 		}
 	if(gotCtrl) {
@@ -1135,7 +1156,7 @@ static int decode_contour(uint8_t *flags, uint_fast16_t basePoint, uint_fast16_t
 	return 0;
 	}
 
-static int simple_outline(SFT_Font *font, uint_fast32_t offset, uint16_t numContours, Outline *outl) {
+static int8_t simple_outline(SFT_Font *font, uint_fast32_t offset, uint16_t numContours, Outline *outl) {
 	uint_fast16_t numPts;
 	uint16_t i;
 	uint_fast16_t basePoint = outl->numPoints;
@@ -1192,7 +1213,7 @@ failure:
 	return -1;
 	}
 
-static int compound_outline(SFT_Font *font, uint_fast32_t offset, int recDepth, Outline *outl) {
+static int8_t compound_outline(SFT_Font *font, uint_fast32_t offset, int recDepth, Outline *outl) {
 	FixedPoint local[6];
 	uint_fast32_t outline;
 	uint16_t flags,glyph,basePoint;
@@ -1279,7 +1300,7 @@ static int compound_outline(SFT_Font *font, uint_fast32_t offset, int recDepth, 
 	return 0;
 	}
 
-static int decode_outline(SFT_Font *font, uint_fast32_t offset, int recDepth, Outline *outl) {
+static int8_t decode_outline(SFT_Font *font, uint_fast32_t offset, int recDepth, Outline *outl) {
 	int numContours;
 
 	if(!is_safe_offset(font, offset, 10))
@@ -1299,7 +1320,7 @@ static int decode_outline(SFT_Font *font, uint_fast32_t offset, int recDepth, Ou
 	}
 
 /* A heuristic to tell whether a given curve can be approximated closely enough by a line. */
-static int is_flat(Outline *outl, Curve curve) {
+static bool is_flat(Outline *outl, Curve curve) {
 	/*const*/ FixedPoint maxArea2,area2;
 	Point a = outl->points[curve.beg];
 	Point b = outl->points[curve.ctrl];
@@ -1317,7 +1338,7 @@ static int is_flat(Outline *outl, Curve curve) {
 	return area2.n <= maxArea2.n;
 	}
 
-static int tesselate_curve(Curve curve, Outline *outl) {
+static int8_t tesselate_curve(Curve curve, Outline *outl) {
 
 	/* From my tests I can conclude that this stack barely reaches a top height
 	 * of 4 elements even for the largest font sizes I'm willing to support. And
@@ -1373,7 +1394,7 @@ static int tesselate_curve(Curve curve, Outline *outl) {
 #undef STACK_SIZE
 	}
 
-static int tesselate_curves(Outline *outl) {
+static int8_t tesselate_curves(Outline *outl) {
 	unsigned int i;
 
 	for(i=0; i < outl->numCurves; i++) {
