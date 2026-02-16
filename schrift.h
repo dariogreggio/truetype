@@ -43,13 +43,13 @@ typedef union __attribute__((__packed__)) FIXED_POINT_12_20 {
 		};
 	int32_t n;
 	} FixedPoint;
-#define FRACT_BITS4 4		// 
+#define FRACT_BITS4 6		// così va benone perché Cell va da 0 a 1! (tranne alcuni caratteri, specie se hanno pixel nella prima colonna, come 1 e 7... verificare ancora
 typedef union __attribute__((__packed__)) FIXED_POINT_4_4 {
 	struct __attribute__((__packed__)) {
 		unsigned char decimale:FRACT_BITS4;			//0..99(15)
 		signed char mantissa:(8-FRACT_BITS4);			//0.. 
 		};
-	int8_t n;
+	int8_t n;		// con 16 era perfetto ma non voglio!
 	} FixedPoint4;
 #define FIXED_32_TO_8 (FRACT_BITS-FRACT_BITS4)
 #define MAKE_FIXED_FLOAT4(x) (((float)(x)) / (1 << FRACT_BITS4))

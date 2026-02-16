@@ -131,22 +131,22 @@ static inline int_least8_t   geti8 (SFT_Font *font, uint_fast32_t offset);
 static inline uint_least16_t getu16(SFT_Font *font, uint_fast32_t offset);
 static inline int_least16_t  geti16(SFT_Font *font, uint_fast32_t offset);
 static inline uint_least32_t getu32(SFT_Font *font, uint_fast32_t offset);
-static int gettable(SFT_Font *font, uint32_t tag, uint_fast32_t *offset);
+static int8_t gettable(SFT_Font *font, uint32_t tag, uint_fast32_t *offset);
 /* codepoint to glyph id translation */
 static int  cmap_fmt4(SFT_Font *font, uint_fast32_t table, SFT_UChar charCode, uint_fast32_t *glyph);
 static int  cmap_fmt6(SFT_Font *font, uint_fast32_t table, SFT_UChar charCode, uint_fast32_t *glyph);
-static int  glyph_id(SFT_Font *font, SFT_UChar charCode, uint_fast32_t *glyph);
+static int8_t glyph_id(SFT_Font *font, SFT_UChar charCode, uint_fast32_t *glyph);
 /* glyph metrics lookup */
-static int  hor_metrics(SFT_Font *font, uint_fast32_t glyph, int16_t *advanceWidth, int16_t *leftSideBearing);
-static int  glyph_bbox(const SFT *sft, uint_fast32_t outline, int16_t box[4]);
+static int8_t hor_metrics(SFT_Font *font, uint_fast32_t glyph, int16_t *advanceWidth, int16_t *leftSideBearing);
+static int8_t glyph_bbox(const SFT *sft, uint_fast32_t outline, int16_t box[4]);
 /* decoding outlines */
-static int  outline_offset(SFT_Font *font, uint_fast32_t glyph, uint_fast32_t *offset);
-static int  simple_flags(SFT_Font *font, uint_fast32_t *offset, uint_fast16_t numPts, uint8_t *flags);
-static int  simple_points(SFT_Font *font, uint_fast32_t offset, uint_fast16_t numPts, uint8_t *flags, Point *points);
+static int8_t outline_offset(SFT_Font *font, uint_fast32_t glyph, uint_fast32_t *offset);
+static int8_t simple_flags(SFT_Font *font, uint_fast32_t *offset, uint_fast16_t numPts, uint8_t *flags);
+static int8_t simple_points(SFT_Font *font, uint_fast32_t offset, uint_fast16_t numPts, uint8_t *flags, Point *points);
 static int8_t decode_contour(uint8_t *flags, uint_fast16_t basePoint, uint_fast16_t count, Outline *outl);
 static int8_t simple_outline(SFT_Font *font, uint_fast32_t offset, uint16_t numContours, Outline *outl);
-static int8_t compound_outline(SFT_Font *font, uint_fast32_t offset, int recDepth, Outline *outl);
-static int8_t decode_outline(SFT_Font *font, uint_fast32_t offset, int recDepth, Outline *outl);
+static int8_t compound_outline(SFT_Font *font, uint_fast32_t offset, int8_t recDepth, Outline *outl);
+static int8_t decode_outline(SFT_Font *font, uint_fast32_t offset, int8_t recDepth, Outline *outl);
 /* tesselation */
 static bool is_flat(Outline *outl, Curve curve);
 static int8_t tesselate_curve(Curve curve, Outline *outl);
@@ -484,17 +484,15 @@ static Point midpoint(Point a, Point b) {
 
 /* Applies an affine linear transformation matrix to a set of points. */
 static void transform_points(uint16_t numPts, Point *points, FixedPoint trf[6]) {
-	Point pt;
-	uint16_t i;
 
-	for(i=0; i < numPts; i++) {
-		pt = points[i];
+	while(numPts--) {
 /* piciu		points[i] = (Point) {
 			pt.x * trf[0] + pt.y * trf[2] + trf[4],
 			pt.x * trf[1] + pt.y * trf[3] + trf[5]
 			}*/
-		points[i].x.n = FIXED_MULT(pt.x.n, trf[0].n) + FIXED_MULT(pt.y.n, trf[2].n) + trf[4].n;
-		points[i].y.n = FIXED_MULT(pt.x.n, trf[1].n) + FIXED_MULT(pt.y.n, trf[3].n) + trf[5].n;
+		points->x.n = FIXED_MULT(points->x.n, trf[0].n) + FIXED_MULT(points->y.n, trf[2].n) + trf[4].n;
+		points->y.n = FIXED_MULT(points->x.n, trf[1].n) + FIXED_MULT(points->y.n, trf[3].n) + trf[5].n;
+		points++;
 		}
 	}
 
@@ -506,30 +504,27 @@ FixedPoint fast_nextafter(FixedPoint x, FixedPoint y) {    // (è nel C99... ev. 
   return x;
   }
 static void clip_points(uint16_t numPts, Point *points, int16_t width, int16_t height) {
-	Point pt;
-	uint16_t i;
 
-	for(i=0; i < numPts; i++) {
-		pt = points[i];
-
-		if(pt.x.n < 0) {
-			points[i].x.n = 0;
+	while(numPts--) {
+		if(points->x.n < MAKE_INT_FIXED(0)) {
+			points->x.n = 0;
 			}
-		if(pt.x.mantissa >= width) {
+		else if(points->x.n >= MAKE_INT_FIXED(width)) {
 			FixedPoint n,n2;
-			n2.n=n.n=0;
-			n.mantissa=width;
-			points[i].x = fast_nextafter(n,n2);
+			n2.n=MAKE_INT_FIXED(0);
+			n.n=MAKE_INT_FIXED(width);
+			points->x = fast_nextafter(n, n2);
 			}
-		if(pt.y.n < 0) {
-			points[i].y.n = 0;
+		if(points->y.n < MAKE_INT_FIXED(0)) {
+			points->y.n = 0;
 			}
-		if(pt.y.mantissa >= height) {
+		else if(points->y.n >= MAKE_INT_FIXED(height)) {
 			FixedPoint n,n2;
-			n2.n=n.n=0;
-			n.mantissa=height;
-			points[i].y = fast_nextafter(n,n2);
+			n2.n=MAKE_INT_FIXED(0);
+			n.n=MAKE_INT_FIXED(height);
+			points->y = fast_nextafter(n,n2);
 			}
+		points++;
 		}
 	}
 
@@ -698,7 +693,7 @@ static inline uint32_t getu32(SFT_Font *font, uint_fast32_t offset) {
     }
   }
 
-static int gettable(SFT_Font *font, uint32_t tag, uint_fast32_t *offset) {
+static int8_t gettable(SFT_Font *font, uint32_t tag, uint_fast32_t *offset) {
 	void *match;
 	unsigned int numTables;
 
@@ -828,7 +823,7 @@ static int cmap_fmt12_13(SFT_Font *font, uint_fast32_t table, SFT_UChar charCode
 	}
 
 /* Maps Unicode code points to glyph indices. */
-static int glyph_id(SFT_Font *font, SFT_UChar charCode, SFT_Glyph *glyph) {
+static int8_t glyph_id(SFT_Font *font, SFT_UChar charCode, SFT_Glyph *glyph) {
 	uint_fast32_t cmap, entry, table;
 	unsigned int idx, numEntries;
 	int type, format;
@@ -894,7 +889,7 @@ static int glyph_id(SFT_Font *font, SFT_UChar charCode, SFT_Glyph *glyph) {
 	return -1;
 	}
 
-static int hor_metrics(SFT_Font *font, SFT_Glyph glyph, int16_t *advanceWidth, int16_t *leftSideBearing) {
+static int8_t hor_metrics(SFT_Font *font, SFT_Glyph glyph, int16_t *advanceWidth, int16_t *leftSideBearing) {
 	uint_fast32_t hmtx, offset, boundary;
 
 	if(gettable(font, HMTX_TAG, &hmtx) < 0)
@@ -927,7 +922,7 @@ static int hor_metrics(SFT_Font *font, SFT_Glyph glyph, int16_t *advanceWidth, i
 		}
 	}
 
-static int glyph_bbox(const SFT *sft, uint_fast32_t outline, int16_t box[4]) {
+static int8_t glyph_bbox(const SFT *sft, uint_fast32_t outline, int16_t box[4]) {
 	FixedPoint xScale, yScale, ft;
 
 	/* Read the bounding box from the font file verbatim. */
@@ -955,7 +950,7 @@ static int glyph_bbox(const SFT *sft, uint_fast32_t outline, int16_t box[4]) {
 	}
 
 /* Returns the offset into the font that the glyph's outline is stored at. */
-static int outline_offset(SFT_Font *font, SFT_Glyph glyph, uint_fast32_t *offset) {
+static int8_t outline_offset(SFT_Font *font, SFT_Glyph glyph, uint_fast32_t *offset) {
 	uint_fast32_t loca, glyf;
 	uint_fast32_t bbase, this, next;
 
@@ -988,7 +983,7 @@ static int outline_offset(SFT_Font *font, SFT_Glyph glyph, uint_fast32_t *offset
 	}
 
 /* For a 'simple' outline, determines each point of the outline with a set of flags. */
-static int simple_flags(SFT_Font *font, uint_fast32_t *offset, uint_fast16_t numPts, uint8_t *flags) {
+static int8_t simple_flags(SFT_Font *font, uint_fast32_t *offset, uint_fast16_t numPts, uint8_t *flags) {
 	uint_fast32_t off = *offset;
 	uint_fast16_t i;
 	uint8_t value = 0, repeat = 0;
@@ -1014,7 +1009,7 @@ static int simple_flags(SFT_Font *font, uint_fast32_t *offset, uint_fast16_t num
 	}
 
 /* For a 'simple' outline, decodes both X and Y coordinates for each point of the outline. */
-static int simple_points(SFT_Font *font, uint_fast32_t offset, uint_fast16_t numPts, 
+static int8_t simple_points(SFT_Font *font, uint_fast32_t offset, uint_fast16_t numPts, 
   uint8_t *flags, Point *points) {
 	long accum, value, bit;
 	uint_fast16_t i;
@@ -1213,7 +1208,7 @@ failure:
 	return -1;
 	}
 
-static int8_t compound_outline(SFT_Font *font, uint_fast32_t offset, int recDepth, Outline *outl) {
+static int8_t compound_outline(SFT_Font *font, uint_fast32_t offset, int8_t recDepth, Outline *outl) {
 	FixedPoint local[6];
 	uint_fast32_t outline;
 	uint16_t flags,glyph,basePoint;
@@ -1300,7 +1295,7 @@ static int8_t compound_outline(SFT_Font *font, uint_fast32_t offset, int recDept
 	return 0;
 	}
 
-static int8_t decode_outline(SFT_Font *font, uint_fast32_t offset, int recDepth, Outline *outl) {
+static int8_t decode_outline(SFT_Font *font, uint_fast32_t offset, int8_t recDepth, Outline *outl) {
 	int numContours;
 
 	if(!is_safe_offset(font, offset, 10))
@@ -1332,8 +1327,7 @@ static bool is_flat(Outline *outl, Curve curve) {
 	g.y.n = b.y.n-a.y.n;
 	h.x.n = c.x.n-a.x.n;
 	h.y.n = c.y.n-a.y.n;
-	maxArea2.n = 0;
-	maxArea2.mantissa=2;
+	maxArea2.n = MAKE_INT_FIXED(2);
 	area2.n = abs(FIXED_MULT(g.x.n,h.y.n) - FIXED_MULT(h.x.n,g.y.n));
 	return area2.n <= maxArea2.n;
 	}
@@ -1500,6 +1494,7 @@ static void draw_line(Raster buf, Point origin, Point goal) {
 	yDifference.n = FIXED_POINT_ONE - prevDistance.n;
 	yDifference.n = FIXED_MULT(yDifference.n, delta.y.n);
 	cptr = &buf.cells[pixel.y*buf.width + pixel.x];
+#warning a volte pixely diventa negativo... verificare anche in windows
 	cptr->cover.n += yDifference.n >> FIXED_32_TO_8;
 //	cptr->cover.mantissa += yDifference.mantissa >> 0; cptr->cover.decimale += ((signed int)yDifference.decimale) >> FIXED_32_TO_8;
 //	if(cptr->cover.mantissa == 0xe) cptr->cover.mantissa=0xf;
@@ -1538,7 +1533,7 @@ static void post_process2(HDC hDC, GFX_COLOR f, GFX_COLOR b, uint16_t x, uint16_
 
 			value  = (value * 255) + (1 << (FRACT_BITS4-1));
 
-			SetPixel(hDC,x+i,y+j,(value >> 4) > 128 ? f : b);
+			SetPixel(hDC,x+i,y+j,(value >> FRACT_BITS4) > 128 ? f : b);
       // FINIRE con rampa/tonalità antialiasing...
 			accum.n += cell->cover.n;
 //			if(accum.mantissa==-2)
